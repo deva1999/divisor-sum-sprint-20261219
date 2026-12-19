@@ -16,13 +16,17 @@ PRIMES = [i for i in range(1000) if _sieve[i]]
 PRIMORIAL = 1
 for _p in PRIMES:
     PRIMORIAL *= _p
-P1_EXP = 1
-for _p in range(2, 5000):
+P1_EXP = None  # built lazily: most inputs never need the big shot
+# Exponent for a cheap first Pollard p-1 shot, lcm(1..200). One pow()
+# in C splits every composite whose prime factor p has p - 1 composed
+# of prime powers below 200, before Brent's Python loop starts.
+P1_SMALL = 1
+for _p in range(2, 200):
     if _sieve[_p]:
         _q = _p
-        while _q * _p < 5000:
+        while _q * _p < 200:
             _q *= _p
-        P1_EXP *= _q
+        P1_SMALL *= _q
 
 # Deterministic Miller-Rabin bases for every n below 2^64 (Sinclair's set).
 BASES = (2, 325, 9375, 28178, 450775, 9780504, 1795265022)
@@ -37,7 +41,16 @@ def is_prime(n):
     d = n - 1
     s = (d & -d).bit_length() - 1
     d >>= s
-    for a in BASES:
+    # Smaller deterministic base sets below known thresholds save pow()
+    # calls on the many small cofactors: {2, 7, 61} is exact below 2^32
+    # and the first five primes are exact below 1,152,302,898,747.
+    if n < 4294967296:
+        bases = (2, 7, 61)
+    elif n < 1152302898747:
+        bases = (2, 3, 5, 7, 11)
+    else:
+        bases = BASES
+    for a in bases:
         a %= n
         if a == 0:
             continue
@@ -83,11 +96,14 @@ def pollard_brent(n):
             k = 0
             while k < r and g == 1:
                 ys = y
-                for _ in range(min(256, r - k)):
+                # A 64-step gcd batch measured faster than 256 on the
+                # practice set: the gcd itself is cheap, and a smaller
+                # batch stops sooner once the cycle has closed.
+                for _ in range(64 if 64 < r - k else r - k):
                     y = (y * y + c) % n
                     q = q * (x - y) % n
                 g = gcd(q, n)
-                k += 256
+                k += 64
             r <<= 1
         if g == n:
             g = 1
@@ -103,6 +119,15 @@ def pollard_p1(n):
     # One stage-1 shot: a factor p with p - 1 dividing lcm(1..5000)
     # divides 2^P1_EXP - 1. A second base covers the case where the
     # first base catches every factor at once.
+    global P1_EXP
+    if P1_EXP is None:
+        P1_EXP = 1
+        for p in range(2, 5000):
+            if _sieve[p]:
+                q = p
+                while q * p < 5000:
+                    q *= p
+                P1_EXP *= q
     g = gcd(pow(2, P1_EXP, n) - 1, n)
     if 1 < g < n:
         return g
@@ -121,10 +146,14 @@ def factor_into(n, out):
         return
     g = gcd(n, PRIMORIAL)
     if g > 1:
+        # g holds each prime up to 1000 dividing n exactly once, so
+        # only primes dividing g need extracting, and the scan can
+        # stop as soon as g is exhausted.
         for p in PRIMES:
-            if p * p > n:
+            if p * p > n or g == 1:
                 break
-            if n % p == 0:
+            if g % p == 0:
+                g //= p
                 e = 0
                 while n % p == 0:
                     n //= p
@@ -155,7 +184,11 @@ def split(n, out):
         for p, e in sub.items():
             out[p] = out.get(p, 0) + 2 * e
         return
-    d = pollard_brent(n)
+    # Cheap p-1 shot first: one C pow() splits smooth p - 1 factors
+    # that Brent would otherwise chase step by step in Python.
+    d = gcd(pow(2, P1_SMALL, n) - 1, n)
+    if not 1 < d < n:
+        d = pollard_brent(n)
     factor_into(d, out)
     factor_into(n // d, out)
 

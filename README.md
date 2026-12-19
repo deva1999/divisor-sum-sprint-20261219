@@ -13,9 +13,12 @@ directory it falls back to stdin/stdout. One gcd against the product of
 the primes up to 1000 detects and strips small factors, a deterministic
 Miller-Rabin test (the seven bases that decide every number below 2^64)
 recognises primes, a perfect-square check via `isqrt` splits squares
-without searching, and Pollard-Brent with batched gcds factors the rest,
-pausing for one Pollard p-1 stage-1 shot (exponent lcm(1..5000),
-evaluated in C by `pow`) when its search radius passes 4096. Repeated
+without searching. A cheap Pollard p-1 shot (exponent lcm(1..200), one
+C `pow`) splits smooth p - 1 factors first; Pollard-Brent with 64-step
+batched gcds factors the rest, pausing for one larger p-1 stage-1 shot
+(exponent lcm(1..5000), built lazily) when its search radius passes
+4096. Small cofactors use smaller deterministic Miller-Rabin base sets.
+Repeated
 inputs are answered from a cache.
 
 ## Run it
